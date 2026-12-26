@@ -86,97 +86,68 @@ static void draw_top(lv_obj_t *widget, const struct status_state *state) {
 
     canvas_draw_text(canvas, 0, 0, CANVAS_SIZE, &label_dsc, output_text);
 
-    // Compact analog-style speedometer and ten-sample WPM history.
+    // Nice!view v2: full-width WPM speedometer above the history graph.
     unsigned int current = state->wpm[9];
-    unsigned int scale = 120;
-    for (int i = 0; i < 10; ++i) {
-        if (state->wpm[i] > scale) {
-            scale = state->wpm[i];
-        }
-    }
     canvas_draw_rect(canvas, 0, 19, 68, 1, &rect_white_dsc);
     lv_draw_arc_dsc_t gauge;
     init_arc_dsc(&gauge, LVGL_FOREGROUND, 1);
-    canvas_draw_arc(canvas, 17, 43, 14, 180, 359, &gauge);
-    static const lv_point_t tips[] = {
-        {4, 43}, {5, 38}, {8, 34}, {12, 31}, {17, 30},
-        {22, 31}, {26, 34}, {29, 38}, {30, 43},
+    canvas_draw_arc(canvas, 34, 45, 23, 180, 359, &gauge);
+    static const lv_point_t outer[] = {
+        {11,45}, {13,36}, {18,29}, {25,24}, {34,22},
+        {43,24}, {50,29}, {55,36}, {57,45},
     };
-    unsigned int tick = MIN(8u, (current * 8u + 60u) / 120u);
-    lv_point_t needle[] = {{17, 43}, tips[tick]};
-    canvas_draw_line(canvas, needle, 2, &line_dsc);
-    canvas_draw_rect(canvas, 16, 42, 3, 3, &rect_white_dsc);
-    char wpm_text[8] = {0};
-    snprintf(wpm_text, sizeof(wpm_text), "%u", current);
-    lv_draw_label_dsc_t number;
-    init_label_dsc(&number, LVGL_FOREGROUND, &lv_font_unscii_8, LV_TEXT_ALIGN_CENTER);
-    canvas_draw_text(canvas, 0, 48, 34, &number, wpm_text);
-    canvas_draw_text(canvas, 0, 57, 34, &number, "WPM");
-
-    canvas_draw_rect(canvas, 35, 23, 33, 42, &rect_white_dsc);
-    canvas_draw_rect(canvas, 36, 24, 31, 40, &rect_black_dsc);
-    lv_point_t points[10];
-    for (int i = 0; i < 10; ++i) {
-        points[i].x = 37 + i * 3;
-        points[i].y = 61 - (int)state->wpm[i] * 35 / scale;
+    static const lv_point_t inner[] = {
+        {15,45}, {17,38}, {21,32}, {27,27}, {34,26},
+        {41,27}, {47,32}, {51,38}, {53,45},
+    };
+    for (int i = 0; i < (int)ARRAY_SIZE(outer); ++i) {
+        lv_point_t tick_line[] = {outer[i], inner[i]};
+        canvas_draw_line(canvas, tick_line, 2, &line_dsc);
     }
-    canvas_draw_line(canvas, points, 10, &line_dsc);
+    unsigned int tick = MIN(8u, (current * 8u + 60u) / 120u);
+    lv_point_t needle[] = {{34, 45}, inner[tick]};
+    canvas_draw_line(canvas, needle, 2, &line_dsc);
+    canvas_draw_rect(canvas, 33, 44, 3, 3, &rect_white_dsc);
+    char wpm_text[12] = {0};
+    snprintf(wpm_text, sizeof(wpm_text), "%u WPM", current);
+    lv_draw_label_dsc_t number;
+    init_label_dsc(&number, LVGL_FOREGROUND, &lv_font_montserrat_14, LV_TEXT_ALIGN_CENTER);
+    canvas_draw_text(canvas, 0, 49, 68, &number, wpm_text);
 
     // Rotate canvas
     rotate_canvas(canvas);
 }
 
 static void draw_middle(lv_obj_t *widget, const struct status_state *state) {
+    // Nice!view v2: replace the five Bluetooth profile circles with a graph.
     lv_obj_t *canvas = lv_obj_get_child(widget, 1);
-
-    lv_draw_rect_dsc_t rect_black_dsc;
-    init_rect_dsc(&rect_black_dsc, LVGL_BACKGROUND);
-    lv_draw_rect_dsc_t rect_white_dsc;
-    init_rect_dsc(&rect_white_dsc, LVGL_FOREGROUND);
-    lv_draw_arc_dsc_t arc_dsc;
-    init_arc_dsc(&arc_dsc, LVGL_FOREGROUND, 2);
-    lv_draw_arc_dsc_t arc_dsc_filled;
-    init_arc_dsc(&arc_dsc_filled, LVGL_FOREGROUND, 9);
-    lv_draw_label_dsc_t label_dsc;
-    init_label_dsc(&label_dsc, LVGL_FOREGROUND, &lv_font_montserrat_18, LV_TEXT_ALIGN_CENTER);
-    lv_draw_label_dsc_t label_dsc_black;
-    init_label_dsc(&label_dsc_black, LVGL_BACKGROUND, &lv_font_montserrat_18, LV_TEXT_ALIGN_CENTER);
-
-    // Fill background
     lv_canvas_fill_bg(canvas, LVGL_BACKGROUND, LV_OPA_COVER);
-
-    // Draw circles
-    int circle_offsets[NICEVIEW_PROFILE_COUNT][2] = {
-        {13, 13}, {55, 13}, {34, 34}, {13, 55}, {55, 55},
-    };
-
-    for (int i = 0; i < NICEVIEW_PROFILE_COUNT; i++) {
-        bool selected = i == state->active_profile_index;
-
-        if (state->profiles_connected[i]) {
-            canvas_draw_arc(canvas, circle_offsets[i][0], circle_offsets[i][1], 13, 0, 360,
-                            &arc_dsc);
-        } else if (state->profiles_bonded[i]) {
-            const int segments = 8;
-            const int gap = 20;
-            for (int j = 0; j < segments; ++j)
-                canvas_draw_arc(canvas, circle_offsets[i][0], circle_offsets[i][1], 13,
-                                360. / segments * j + gap / 2.0,
-                                360. / segments * (j + 1) - gap / 2.0, &arc_dsc);
-        }
-
-        if (selected) {
-            canvas_draw_arc(canvas, circle_offsets[i][0], circle_offsets[i][1], 9, 0, 359,
-                            &arc_dsc_filled);
-        }
-
-        char label[2];
-        snprintf(label, sizeof(label), "%d", i + 1);
-        canvas_draw_text(canvas, circle_offsets[i][0] - 8, circle_offsets[i][1] - 10, 16,
-                         (selected ? &label_dsc_black : &label_dsc), label);
+    lv_draw_rect_dsc_t ink, bg;
+    init_rect_dsc(&ink, LVGL_FOREGROUND);
+    init_rect_dsc(&bg, LVGL_BACKGROUND);
+    lv_draw_line_dsc_t trace;
+    init_line_dsc(&trace, LVGL_FOREGROUND, 1);
+    unsigned int scale = 120;
+    for (int i = 0; i < 10; ++i) {
+        if (state->wpm[i] > scale) { scale = state->wpm[i]; }
     }
-
-    // Rotate canvas
+    // One-pixel graph outline, with a dotted halfway reference line.
+    canvas_draw_rect(canvas, 2, 10, 64, 55, &ink);
+    canvas_draw_rect(canvas, 3, 11, 62, 53, &bg);
+    for (int x = 4; x < 64; x += 4) {
+        canvas_draw_rect(canvas, x, 37, 1, 1, &ink);
+    }
+    lv_draw_label_dsc_t axis;
+    init_label_dsc(&axis, LVGL_FOREGROUND, &lv_font_unscii_8, LV_TEXT_ALIGN_RIGHT);
+    char max_text[8] = {0};
+    snprintf(max_text, sizeof(max_text), "%u", scale);
+    canvas_draw_text(canvas, 2, 0, 64, &axis, max_text);
+    lv_point_t points[10];
+    for (int i = 0; i < 10; ++i) {
+        points[i].x = 4 + (i * 59) / 9;
+        points[i].y = 62 - (int)state->wpm[i] * 49 / (int)scale;
+    }
+    canvas_draw_line(canvas, points, 10, &trace);
     rotate_canvas(canvas);
 }
 
@@ -316,6 +287,7 @@ static void set_wpm_status(struct zmk_widget_status *widget, struct wpm_status_s
     widget->state.wpm[9] = state.wpm;
 
     draw_top(widget->obj, &widget->state);
+    draw_middle(widget->obj, &widget->state);
 }
 
 static void wpm_status_update_cb(struct wpm_status_state state) {

@@ -33,7 +33,14 @@ static sys_slist_t widgets = SYS_SLIST_STATIC_INIT(&widgets);
  * alternating feet. Each completed group of ten presses triggers a jump.
  * Only the display thread draws; the split handler updates atomic state. */
 static atomic_t nv_received_count;
-static uint8_t nv_dino_buf[CANVAS_BUF_SIZE];
+/* Nice!view v2: fill the whole 136-pixel portrait area below the status row. */
+#define NV_DINO_W 68
+#define NV_DINO_H 136
+#define NV_DINO_GROUND 118
+#define NV_DINO_BUF(w, h) LV_CANVAS_BUF_SIZE(w, h, LV_COLOR_FORMAT_GET_BPP(CANVAS_COLOR_FORMAT), LV_DRAW_BUF_STRIDE_ALIGN)
+static uint8_t nv_dino_logical_buf[NV_DINO_BUF(NV_DINO_W, NV_DINO_H)];
+static uint8_t nv_dino_view_buf[NV_DINO_BUF(NV_DINO_H, NV_DINO_W)];
+static lv_obj_t *nv_dino_logical;
 
 void nv_dino_receive_count(uint32_t count) {
     atomic_val_t old = atomic_set(&nv_received_count, (atomic_val_t)count);
@@ -45,8 +52,8 @@ void nv_dino_receive_count(uint32_t count) {
 
 static void nv_box(lv_obj_t *canvas, int x, int y, int w, int h,
                    lv_draw_rect_dsc_t *rect) {
-    int x2 = MIN(CANVAS_SIZE, x + w);
-    int y2 = MIN(CANVAS_SIZE, y + h);
+    int x2 = MIN(NV_DINO_W, x + w);
+    int y2 = MIN(NV_DINO_H, y + h);
     x = MAX(x, 0);
     y = MAX(y, 0);
     if (x2 > x && y2 > y) {
@@ -54,7 +61,10 @@ static void nv_box(lv_obj_t *canvas, int x, int y, int w, int h,
     }
 }
 
-static void nv_dino_draw(lv_obj_t *canvas, uint32_t count, bool jumping) {
+/* Integer 3.5x scaling preserves the original proportions. */
+static int nv_scale(int px) { return px * 7 / 2; }
+
+static void nv_dino_draw(lv_obj_t *view, uint32_t count, bool jumping) {
     static const char *const sprite[] = {
         "..........####..",
         ".........######.",
@@ -71,43 +81,59 @@ static void nv_dino_draw(lv_obj_t *canvas, uint32_t count, bool jumping) {
         "....#####.......",
         ".....###........",
     };
+    lv_obj_t *canvas = nv_dino_logical;
     lv_draw_rect_dsc_t ink;
     init_rect_dsc(&ink, LVGL_FOREGROUND);
     lv_canvas_fill_bg(canvas, LVGL_BACKGROUND, LV_OPA_COVER);
 
-    int bx = 7, by = 21 - (jumping ? 12 : 0);
+    /* Subtle pixel clouds occupy the open sky, with no white frame or bars. */
+    int cloud_a = 3 + (int)((68u - (count % 68u)) % 68u);
+    nv_box(canvas, cloud_a, 18, 12, 1, &ink);
+    nv_box(canvas, cloud_a + 3, 15, 6, 3, &ink);
+    nv_box(canvas, cloud_a + 9, 17, 5, 2, &ink);
+    int cloud_b = 49 - (int)((count / 2u) % 48u);
+    nv_box(canvas, cloud_b, 35, 13, 1, &ink);
+    nv_box(canvas, cloud_b + 4, 32, 7, 3, &ink);
+
+    int bx = 2, by = NV_DINO_GROUND - 64 - (jumping ? 23 : 0);
     for (int row = 0; row < (int)ARRAY_SIZE(sprite); ++row) {
         const char *p = sprite[row];
         for (int x = 0; p[x];) {
-            if (p[x] != '#') {
-                ++x;
-                continue;
-            }
+            if (p[x] != '#') { ++x; continue; }
             int start = x;
             while (p[x] == '#') { ++x; }
-            nv_box(canvas, bx + 2 * start, by + 2 * row, 2 * (x - start), 2, &ink);
+            nv_box(canvas, bx + nv_scale(start), by + nv_scale(row),
+                   nv_scale(x) - nv_scale(start), nv_scale(row + 1) - nv_scale(row), &ink);
         }
     }
-    /* Alternate the two separate feet, without a free-running animation. */
-    int foot_y = by + 28;
-    nv_box(canvas, bx + 10, foot_y, 3, (count & 1) ? 3 : 7, &ink);
-    nv_box(canvas, bx + ((count & 1) ? 7 : 10), foot_y + ((count & 1) ? 2 : 6), 6, 2, &ink);
-    nv_box(canvas, bx + 15, foot_y, 3, (count & 1) ? 7 : 3, &ink);
-    nv_box(canvas, bx + ((count & 1) ? 15 : 18), foot_y + ((count & 1) ? 6 : 2), 5, 2, &ink);
 
-    /* Cactus reaches the runner on every tenth step. */
+    int foot_y = by + nv_scale(14);
+    nv_box(canvas, bx + 18, foot_y, 5, (count & 1u) ? 6 : 13, &ink);
+    nv_box(canvas, bx + ((count & 1u) ? 14 : 18), foot_y + ((count & 1u) ? 5 : 12), 10, 2, &ink);
+    nv_box(canvas, bx + 27, foot_y, 5, (count & 1u) ? 13 : 6, &ink);
+    nv_box(canvas, bx + ((count & 1u) ? 27 : 32), foot_y + ((count & 1u) ? 12 : 5), 9, 2, &ink);
+
     int cactus = count == 0 ? 62 : 62 - (int)((count + 8u) % 10u) * 6;
-    nv_box(canvas, cactus, 40, 3, 17, &ink);
-    nv_box(canvas, cactus - 4, 44, 2, 7, &ink);
-    nv_box(canvas, cactus - 4, 49, 6, 2, &ink);
-    nv_box(canvas, cactus + 5, 43, 2, 8, &ink);
-    nv_box(canvas, cactus + 2, 49, 5, 2, &ink);
-    nv_box(canvas, 0, 57, 68, 1, &ink);
+    nv_box(canvas, cactus, NV_DINO_GROUND - 24, 4, 24, &ink);
+    nv_box(canvas, cactus - 5, NV_DINO_GROUND - 19, 3, 10, &ink);
+    nv_box(canvas, cactus - 5, NV_DINO_GROUND - 11, 8, 3, &ink);
+    nv_box(canvas, cactus + 7, NV_DINO_GROUND - 21, 3, 12, &ink);
+    nv_box(canvas, cactus + 3, NV_DINO_GROUND - 11, 7, 3, &ink);
+    nv_box(canvas, 0, NV_DINO_GROUND, NV_DINO_W, 1, &ink);
     for (int i = 0; i < 5; ++i) {
-        nv_box(canvas, (i * 15 + 71 - (int)((count * 3u) % 68u)) % 68,
-               62 + (i % 2) * 3, 4 + (i % 3), 1, &ink);
+        int x = (i * 15 + 71 - (int)((count * 3u) % 68u)) % 68;
+        nv_box(canvas, x, 125 + (i % 2) * 6, 4 + (i % 3), 1, &ink);
     }
-    rotate_canvas(canvas);
+
+    /* The factory's square canvas uses rotation 270. Use the same rotation
+     * with independent source and destination strides for this rectangle. */
+    uint8_t *src = lv_canvas_get_draw_buf(canvas)->data;
+    uint8_t *dst = lv_canvas_get_draw_buf(view)->data;
+    uint32_t src_stride = lv_draw_buf_width_to_stride(NV_DINO_W, CANVAS_COLOR_FORMAT);
+    uint32_t dst_stride = lv_draw_buf_width_to_stride(NV_DINO_H, CANVAS_COLOR_FORMAT);
+    lv_draw_sw_rotate(src, dst, NV_DINO_W, NV_DINO_H, src_stride, dst_stride,
+                       LV_DISPLAY_ROTATION_270, CANVAS_COLOR_FORMAT);
+    lv_obj_invalidate(view);
 }
 
 static void nv_dino_tick(lv_timer_t *timer) {
@@ -213,13 +239,23 @@ ZMK_SUBSCRIPTION(widget_peripheral_status, zmk_split_peripheral_status_changed);
 int zmk_widget_status_init(struct zmk_widget_status *widget, lv_obj_t *parent) {
     widget->obj = lv_obj_create(parent);
     lv_obj_set_size(widget->obj, 160, 68);
+    lv_obj_set_style_bg_color(widget->obj, LVGL_BACKGROUND, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(widget->obj, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(widget->obj, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(widget->obj, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(widget->obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *top = lv_canvas_create(widget->obj);
     lv_obj_align(top, LV_ALIGN_TOP_RIGHT, 0, 0);
     lv_canvas_set_buffer(top, widget->cbuf, CANVAS_SIZE, CANVAS_SIZE, CANVAS_COLOR_FORMAT);
 
+    /* Full-bleed Dino canvas, with the status row unobstructed at the top. */
+    nv_dino_logical = lv_canvas_create(widget->obj);
+    lv_canvas_set_buffer(nv_dino_logical, nv_dino_logical_buf,
+                         NV_DINO_W, NV_DINO_H, CANVAS_COLOR_FORMAT);
+    lv_obj_add_flag(nv_dino_logical, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *art = lv_canvas_create(widget->obj);
-    lv_canvas_set_buffer(art, nv_dino_buf, CANVAS_SIZE, CANVAS_SIZE, CANVAS_COLOR_FORMAT);
-    lv_obj_align(art, LV_ALIGN_TOP_LEFT, 12, 0);
+    lv_canvas_set_buffer(art, nv_dino_view_buf, NV_DINO_H, NV_DINO_W, CANVAS_COLOR_FORMAT);
+    lv_obj_align(art, LV_ALIGN_TOP_LEFT, 0, 0);
     nv_dino_draw(art, 0, false);
     lv_timer_create(nv_dino_tick, 35, art);
 
