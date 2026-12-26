@@ -69,7 +69,32 @@ static int note_activity(void) {
     return set_state(ZMK_ACTIVITY_ACTIVE);
 }
 
-static int activity_event_listener(const zmk_event_t *eh) { return note_activity(); }
+
+/* Nice!view: reset peripheral activity on central keypresses, without
+ * emitting synthetic keyboard events or touching the keymap. */
+#if IS_ENABLED(CONFIG_NICE_VIEW_WIDGET_STATUS) && IS_ENABLED(CONFIG_ZMK_SPLIT) && \
+    !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+static void nv_dino_activity_work(struct k_work *work) {
+    ARG_UNUSED(work);
+    note_activity();
+}
+K_WORK_DEFINE(nv_dino_wake_work, nv_dino_activity_work);
+void nv_dino_note_remote_activity(void) {
+    k_work_submit(&nv_dino_wake_work);
+}
+#endif
+
+static int activity_event_listener(const zmk_event_t *eh) {
+#if IS_ENABLED(CONFIG_NICE_VIEW_WIDGET_STATUS) && IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+    extern void nv_dino_keypress(void);
+    const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
+    if (ev && ev->state) {
+        nv_dino_keypress();
+    }
+#endif
+    return note_activity();
+}
+
 
 void activity_work_handler(struct k_work *work) {
     int32_t current = k_uptime_get();

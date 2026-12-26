@@ -5,6 +5,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 
 #include <zmk/stdlib.h>
 #include <zmk/split/transport/peripheral.h>
@@ -36,6 +37,16 @@ int zmk_split_transport_peripheral_command_handler(
 
     switch (cmd.type) {
     case ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_INVOKE_BEHAVIOR: {
+
+#if IS_ENABLED(CONFIG_NICE_VIEW_WIDGET_STATUS)
+        if (cmd.data.invoke_behavior.param2 == 0x4e564431u &&
+            strncmp(cmd.data.invoke_behavior.behavior_dev, "nvdino", sizeof("nvdino")) == 0) {
+            extern void nv_dino_receive_count(uint32_t count);
+            nv_dino_receive_count(cmd.data.invoke_behavior.param1);
+            return 0;
+        }
+#endif
+
         struct zmk_behavior_binding binding = {
             .param1 = cmd.data.invoke_behavior.param1,
             .param2 = cmd.data.invoke_behavior.param2,

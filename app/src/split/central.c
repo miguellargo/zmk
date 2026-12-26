@@ -5,6 +5,8 @@
  */
 
 #include <errno.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 
 #include <zmk/stdlib.h>
 #include <zmk/split/transport/central.h>
@@ -22,6 +24,43 @@
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 const struct zmk_split_transport_central *active_transport;
+
+/* Nice!view: transmit cumulative physical key-down count to the peripheral.
+ * A reserved, intercepted split command avoids modifying the BLE wire format.
+ */
+#if IS_ENABLED(CONFIG_NICE_VIEW_WIDGET_STATUS)
+static atomic_t nv_dino_count;
+
+static void nv_dino_send_work(struct k_work *work) {
+    ARG_UNUSED(work);
+    if (!active_transport || !active_transport->api ||
+        !active_transport->api->get_available_source_ids ||
+        !active_transport->api->send_command) {
+        return;
+    }
+    uint8_t ids[ZMK_SPLIT_CENTRAL_PERIPHERAL_COUNT];
+    int n = active_transport->api->get_available_source_ids(ids);
+    if (n <= 0) {
+        return;
+    }
+    struct zmk_behavior_binding binding = {
+        .behavior_dev = "nvdino",
+        .param1 = (uint32_t)atomic_get(&nv_dino_count),
+        .param2 = 0x4e564431u,
+    };
+    struct zmk_behavior_binding_event event = {0};
+    for (int i = 0; i < n && i < (int)ARRAY_SIZE(ids); i++) {
+        zmk_split_central_invoke_behavior(ids[i], &binding, event, true);
+    }
+}
+K_WORK_DEFINE(nv_dino_tx_work, nv_dino_send_work);
+
+void nv_dino_keypress(void) {
+    atomic_inc(&nv_dino_count);
+    k_work_submit(&nv_dino_tx_work);
+}
+#endif
+
 
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
 

@@ -51,8 +51,6 @@ static void draw_top(lv_obj_t *widget, const struct status_state *state) {
 
     lv_draw_label_dsc_t label_dsc;
     init_label_dsc(&label_dsc, LVGL_FOREGROUND, &lv_font_montserrat_16, LV_TEXT_ALIGN_RIGHT);
-    lv_draw_label_dsc_t label_dsc_wpm;
-    init_label_dsc(&label_dsc_wpm, LVGL_FOREGROUND, &lv_font_unscii_8, LV_TEXT_ALIGN_RIGHT);
     lv_draw_rect_dsc_t rect_black_dsc;
     init_rect_dsc(&rect_black_dsc, LVGL_BACKGROUND);
     lv_draw_rect_dsc_t rect_white_dsc;
@@ -88,35 +86,39 @@ static void draw_top(lv_obj_t *widget, const struct status_state *state) {
 
     canvas_draw_text(canvas, 0, 0, CANVAS_SIZE, &label_dsc, output_text);
 
-    // Draw WPM
-    canvas_draw_rect(canvas, 0, 21, 68, 42, &rect_white_dsc);
-    canvas_draw_rect(canvas, 1, 22, 66, 40, &rect_black_dsc);
-
-    char wpm_text[6] = {};
-    snprintf(wpm_text, sizeof(wpm_text), "%d", state->wpm[9]);
-    canvas_draw_text(canvas, 42, 52, 24, &label_dsc_wpm, wpm_text);
-
-    int max = 0;
-    int min = 256;
-
-    for (int i = 0; i < 10; i++) {
-        if (state->wpm[i] > max) {
-            max = state->wpm[i];
-        }
-        if (state->wpm[i] < min) {
-            min = state->wpm[i];
+    // Compact analog-style speedometer and ten-sample WPM history.
+    unsigned int current = state->wpm[9];
+    unsigned int scale = 120;
+    for (int i = 0; i < 10; ++i) {
+        if (state->wpm[i] > scale) {
+            scale = state->wpm[i];
         }
     }
+    canvas_draw_rect(canvas, 0, 19, 68, 1, &rect_white_dsc);
+    lv_draw_arc_dsc_t gauge;
+    init_arc_dsc(&gauge, LVGL_FOREGROUND, 1);
+    canvas_draw_arc(canvas, 17, 43, 14, 180, 359, &gauge);
+    static const lv_point_t tips[] = {
+        {4, 43}, {5, 38}, {8, 34}, {12, 31}, {17, 30},
+        {22, 31}, {26, 34}, {29, 38}, {30, 43},
+    };
+    unsigned int tick = MIN(8u, (current * 8u + 60u) / 120u);
+    lv_point_t needle[] = {{17, 43}, tips[tick]};
+    canvas_draw_line(canvas, needle, 2, &line_dsc);
+    canvas_draw_rect(canvas, 16, 42, 3, 3, &rect_white_dsc);
+    char wpm_text[8] = {0};
+    snprintf(wpm_text, sizeof(wpm_text), "%u", current);
+    lv_draw_label_dsc_t number;
+    init_label_dsc(&number, LVGL_FOREGROUND, &lv_font_unscii_8, LV_TEXT_ALIGN_CENTER);
+    canvas_draw_text(canvas, 0, 48, 34, &number, wpm_text);
+    canvas_draw_text(canvas, 0, 57, 34, &number, "WPM");
 
-    int range = max - min;
-    if (range == 0) {
-        range = 1;
-    }
-
+    canvas_draw_rect(canvas, 35, 23, 33, 42, &rect_white_dsc);
+    canvas_draw_rect(canvas, 36, 24, 31, 40, &rect_black_dsc);
     lv_point_t points[10];
-    for (int i = 0; i < 10; i++) {
-        points[i].x = 2 + i * 7;
-        points[i].y = 60 - (state->wpm[i] - min) * 36 / range;
+    for (int i = 0; i < 10; ++i) {
+        points[i].x = 37 + i * 3;
+        points[i].y = 61 - (int)state->wpm[i] * 35 / scale;
     }
     canvas_draw_line(canvas, points, 10, &line_dsc);
 
